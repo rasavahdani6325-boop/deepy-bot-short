@@ -13,10 +13,21 @@ app.post('/', async (req, res) => {
   const photo = payload.message.photo;
   const botToken = process.env.TELEGRAM_AVAILABLE_TOKENS;
   const groqKey = process.env.API_KEY;
+  
+  // چک میکنیم کلید خونده میشه یا نه
+  if (!groqKey) {
+    await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: chatId, text: "ارور: کلید API_KEY در رندر تنظیم نشده!" })
+    });
+    return;
+  }
+
   const apiUrl = 'https://api.groq.com/openai/v1/chat/completions';
 
   let messages = [];
-  let model = 'llama-3.3-70b-versatile'; // مدل اصلاح شده
+  let model = 'llama-3.3-70b-versatile';
 
   if (text) {
     messages = [{ role: 'user', content: text }];
@@ -38,7 +49,7 @@ app.post('/', async (req, res) => {
         { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${base64}` } }
       ]
     }];
-    model = 'llama-3.2-11b-vision-preview'; // مدل عکس
+    model = 'llama-3.2-11b-vision-preview';
   }
 
   if (messages.length === 0) return;
@@ -51,9 +62,13 @@ app.post('/', async (req, res) => {
     });
 
     const data = await groqRes.json();
-    let reply = "خطا در پاسخگویی.";
+    let reply = "";
+    
     if (data.choices && data.choices[0]) {
       reply = data.choices[0].message.content;
+    } else {
+      // اینجا دقیقا ارور گروک رو نشون میده
+      reply = "ارور دقیق گروک: " + JSON.stringify(data);
     }
 
     await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
@@ -62,7 +77,11 @@ app.post('/', async (req, res) => {
       body: JSON.stringify({ chat_id: chatId, text: reply })
     });
   } catch (error) {
-    console.error(error);
+    await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: chatId, text: "ارور شبکه: " + error.message })
+    });
   }
 });
 
