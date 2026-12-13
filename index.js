@@ -16,7 +16,7 @@ app.post('/', async (req, res) => {
   const apiUrl = 'https://api.groq.com/openai/v1/chat/completions';
 
   let messages = [];
-  let model = 'groq/compound';
+  let model = 'llama-3.3-70b-versatile'; // مدل اصلاح شده
 
   if (text) {
     messages = [{ role: 'user', content: text }];
@@ -38,7 +38,7 @@ app.post('/', async (req, res) => {
         { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${base64}` } }
       ]
     }];
-    model = 'llama-3.2-11b-vision-preview';
+    model = 'llama-3.2-11b-vision-preview'; // مدل عکس
   }
 
   if (messages.length === 0) return;
