@@ -14,7 +14,6 @@ app.post('/', async (req, res) => {
   const botToken = process.env.TELEGRAM_AVAILABLE_TOKENS;
   const groqKey = process.env.API_KEY;
   
-  // چک میکنیم کلید خونده میشه یا نه
   if (!groqKey) {
     await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
       method: 'POST',
@@ -27,7 +26,8 @@ app.post('/', async (req, res) => {
   const apiUrl = 'https://api.groq.com/openai/v1/chat/completions';
 
   let messages = [];
-  let model = 'llama-3.3-70b-versatile';
+  // مدل رو به مدل استاندارد و همیشه در دسترس گروک تغییر دادم
+  let model = 'llama3-70b-8192'; 
 
   if (text) {
     messages = [{ role: 'user', content: text }];
@@ -67,7 +67,6 @@ app.post('/', async (req, res) => {
     if (data.choices && data.choices[0]) {
       reply = data.choices[0].message.content;
     } else {
-      // اینجا دقیقا ارور گروک رو نشون میده
       reply = "ارور دقیق گروک: " + JSON.stringify(data);
     }
 
