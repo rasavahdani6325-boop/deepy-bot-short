@@ -31,7 +31,9 @@ function cleanText(s) {
   s = s.replace(/\\\[|\\\]|\\\(|\\\)/g, '');
   s = s.replace(/\\begin\{[^}]+\}|\\end\{[^}]+\}/g, '');
   s = s.replace(/\\left|\\right|\\displaystyle|\\limits|\\nolimits/g, '');
+  s = s.replace(/\\\\\s*\[[^\]]*\]/g, '\n');
   s = s.replace(/\\\\/g, '\n');
+  s = s.replace(/\s*&\s*/g, ' ');
 
   for (let i = 0; i < 6; i++) {
     s = s.replace(/\\[dt]?frac\{([^{}]+)\}\{([^{}]+)\}/g, '($1)/($2)');
@@ -55,9 +57,10 @@ function cleanText(s) {
     '\\Delta': 'Δ', '\\delta': 'δ', '\\Gamma': 'Γ', '\\gamma': 'γ',
     '\\Theta': 'Θ', '\\theta': 'θ', '\\vartheta': 'θ',
     '\\Lambda': 'Λ', '\\lambda': 'λ', '\\mu': 'μ',
-    '\\Pi': 'Π', '\\pi': 'π', '\\rho': 'ρ', '\\sigma': 'Σ',
-    '\\Sigma': 'Σ', '\\tau': 'τ', '\\phi': 'φ', '\\varphi': 'φ',
-    '\\Phi': 'Φ', '\\chi': 'χ', '\\psi': 'ψ', '\\Psi': 'Ψ',
+    '\\Pi': 'Π', '\\pi': 'π', '\\rho': 'ρ',
+    '\\Sigma': 'Σ', '\\sigma': 'σ', '\\tau': 'τ',
+    '\\phi': 'φ', '\\varphi': 'φ', '\\Phi': 'Φ',
+    '\\chi': 'χ', '\\psi': 'ψ', '\\Psi': 'Ψ',
     '\\omega': 'ω', '\\Omega': 'Ω',
     '\\alpha': 'α', '\\beta': 'β', '\\epsilon': 'ε', '\\varepsilon': 'ε',
     '\\zeta': 'ζ', '\\eta': 'η', '\\xi': 'ξ', '\\kappa': 'κ', '\\nu': 'ν',
