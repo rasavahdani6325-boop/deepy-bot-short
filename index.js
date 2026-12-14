@@ -24,7 +24,8 @@ const SYMBOL_MAP = {
   '\\geq': '≥', '\\ge': '≥', '\\infty': '∞', '\\sum': '∑', '\\prod': '∏',
   '\\int': '∫', '\\oint': '∮', '\\pm': '±', '\\mp': '∓', '\\propto': '∝', '\\equiv': '≡',
   '\\in': '∈', '\\notin': '∉', '\\subset': '⊂', '\\subseteq': '⊆', '\\supset': '⊃',
-  '\\cup': '∪', '\\cap': '∩', '\\emptyset': '∅', '\\varnothing': '∅',
+  '\\cup': '∪', '\\cap': '∩', '\\bigcup': '∪', '\\bigcap': '∩',
+  '\\emptyset': '∅', '\\varnothing': '∅',
   '\\to': '→', '\\rightarrow': '→', '\\Rightarrow': '⇒', '\\leftarrow': '←', '\\leftrightarrow': '↔',
   '\\ln': 'ln', '\\log': 'log', '\\lg': 'lg', '\\exp': 'exp',
   '\\sin': 'sin', '\\cos': 'cos', '\\tan': 'tan', '\\cot': 'cot', '\\sec': 'sec', '\\csc': 'csc',
@@ -58,9 +59,9 @@ function convertLatex(s) {
   let i = 0;
   while (i < s.length) {
     if (s[i] === '\\') {
-      // \\ 换行 + 可选 [4pt]
       if (s.slice(i, i + 2) === '\\\\') {
         i += 2;
+        while (s[i] === ' ') i++;
         if (s[i] === '[') {
           const endB = s.indexOf(']', i);
           if (endB !== -1) i = endB + 1;
@@ -69,8 +70,7 @@ function convertLatex(s) {
         continue;
       }
 
-      // \frac, \dfrac, \tfrac
-      let m = s.slice(i).match(/^\\([dt]?frac)/);
+      let m = s.slice(i).match(/^\\([dt]?frac)(?![a-zA-Z])/);
       if (m) {
         i += m[0].length;
         while (s[i] === ' ') i++;
@@ -100,8 +100,7 @@ function convertLatex(s) {
         continue;
       }
 
-      // \sqrt[...]{...} 或 \sqrt{...} 或 \sqrt k
-      m = s.slice(i).match(/^\\sqrt/);
+      m = s.slice(i).match(/^\\sqrt(?![a-zA-Z])/);
       if (m) {
         i += m[0].length;
         while (s[i] === ' ') i++;
@@ -134,8 +133,7 @@ function convertLatex(s) {
         continue;
       }
 
-      // \text{...}, \mathrm{...} 等
-      m = s.slice(i).match(/^\\(?:text|textbf|textit|mathbf|mathrm|mathbb|mathcal|boldsymbol|vec|hat|bar|overline|underline|operatorname|mbox)/);
+      m = s.slice(i).match(/^\\(?:text|textbf|textit|mathbf|mathrm|mathbb|mathcal|boldsymbol|vec|hat|bar|overline|underline|operatorname|mbox|boxed|fbox)(?![a-zA-Z])/);
       if (m) {
         i += m[0].length;
         while (s[i] === ' ') i++;
@@ -149,8 +147,17 @@ function convertLatex(s) {
         }
       }
 
-      // \left, \right, \displaystyle, \limits...
-      m = s.slice(i).match(/^\\(left|right|displaystyle|limits|nolimits|quad|qquad|,|;|:|!)/);
+      m = s.slice(i).match(/^\\(?:big|Big)(?:g|G)?(?:l|r)?(?![a-zA-Z])|^\\(?:middle|left|right)(?![a-zA-Z])/);
+      if (m) {
+        const matched = m[0];
+        i += matched.length;
+        if (matched === '\\left' || matched === '\\right') {
+          if (s[i] === '.') i++;
+        }
+        continue;
+      }
+
+      m = s.slice(i).match(/^\\(display[sz]tyle|limits|nolimits|quad|qquad|,|;|:|!)(?![a-zA-Z])/);
       if (m) {
         const cmd = m[1];
         i += m[0].length;
@@ -160,8 +167,7 @@ function convertLatex(s) {
         continue;
       }
 
-      // \begin{...}, \end{...}
-      m = s.slice(i).match(/^\\(begin|end)/);
+      m = s.slice(i).match(/^\\(begin|end)(?![a-zA-Z])/);
       if (m) {
         i += m[0].length;
         while (s[i] === ' ') i++;
@@ -172,7 +178,6 @@ function convertLatex(s) {
         continue;
       }
 
-      // 已知符号
       m = s.slice(i).match(/^\\([a-zA-Z]+)/);
       if (m) {
         const cmd = '\\' + m[1];
@@ -181,7 +186,6 @@ function convertLatex(s) {
         continue;
       }
 
-      // 转义字符 \{ \} \% \$
       if (s[i + 1] === '{' || s[i + 1] === '}' || s[i + 1] === '%' || s[i + 1] === '$') {
         out += s[i + 1];
         i += 2;
@@ -192,7 +196,6 @@ function convertLatex(s) {
       continue;
     }
 
-    // 上下标 ^ 和 _
     if (s[i] === '^' || s[i] === '_') {
       const op = s[i++];
       while (s[i] === ' ') i++;
@@ -235,11 +238,15 @@ function cleanText(s) {
   s = s.replace(/__(.*?)__/g, '$1');
   s = s.replace(/^#{1,6}\s*/gm, '');
   s = s.replace(/^---+$/gm, '');
-  s = s.replace(/^\|?[\s:-]+\|[\s|:-]*$/gm, '');
-  s = s.replace(/\|/g, ' - ');
+  // اول \\[2mm] / \\[4pt] و \\ را به خط جدید تبدیل کن تا با حذف \[ تداخل نکنند
+  s = s.replace(/\\\\\s*\[[^\]]*\]/g, '\n');
+  s = s.replace(/\\\\/g, '\n');
   s = s.replace(/\$\$?/g, '');
   s = s.replace(/\\\[|\\\]|\\\(|\\\)/g, '');
   s = s.replace(/\s*&\s*/g, ' ');
+  // فقط خطوط جدولی مارک‌داون را تبدیل کن، نه قدرمطلق‌های ریاضی مثل |x|
+  s = s.replace(/^\s*\|.*\|\s*$/gm, (line) => line.replace(/\|/g, ' - '));
+  s = s.replace(/^\|?[\s:-]+\|[\s|:-]*$/gm, '');
 
   s = convertLatex(s);
 
