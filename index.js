@@ -2,8 +2,14 @@ import express from 'express';
 const app = express();
 app.use(express.json());
 
-// حافظه کوتاه‌مدت برای هر چت
 const history = new Map();
+const searchState = new Map();
+const lastUserMsg = new Map();
+const mediaGroups = new Map();
+let ownerId = process.env.ALLOWED_USERS
+  ? Number(process.env.ALLOWED_USERS.split(',')[0].trim())
+  : null;
+let botUsername = null;
 
 function cleanText(s) {
   if (!s) return '';
@@ -32,9 +38,7 @@ function cleanText(s) {
     '\\phi': 'φ', '\\omega': 'ω', '\\in': '∈', '\\to': '→', '\\rightarrow': '→',
     '\\left': '', '\\right': '', '\\,': ' ', '\\;': ' ', '\\!': '', '\\quad': '  '
   };
-  for (const [k, v] of Object.entries(map)) {
-    s = s.replaceAll(k, v);
-  }
+  for (const [k, v] of Object.entries(map)) s = s.replaceAll(k, v);
 
   s = s.replace(/\^\{2\}/g, '²').replace(/\^\{3\}/g, '³').replace(/\^2/g, '²').replace(/\^3/g, '³');
   s = s.replace(/\^\{([^{}]+)\}/g, '^($1)').replace(/_\{([^{}]+)\}/g, '_$1');
@@ -42,141 +46,306 @@ function cleanText(s) {
   return s.trim();
 }
 
-function addToHistory(chatId, role, content) {
-  if (!history.has(chatId)) history.set(chatId, []);
-  const list = history.get(chatId);
-  list.push({ role, content: content.slice(0, 500) });
-  if (list.length > 8) list.shift(); // فقط ۴ نوبت آخر ذخیره بشه
+function escapeHtml(s) {
+  return (s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-app.post('/', async (req, res) => {
-  res.status(200).send('OK');
-  
-  const payload = req.body;
-  if (!payload || !payload.message) return;
-
-  const chatId = payload.message.chat.id;
-  const text = payload.message.text;
-  const photo = payload.message.photo;
-  const botToken = process.env.TELEGRAM_AVAILABLE_TOKENS;
-  const groqKey = process.env.API_KEY;
-
-  if (!groqKey) {
-    await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chat_id: chatId, text: "ارور: کلید API_KEY تنظیم نشده!" })
-    });
-    return;
+function splitMessage(text, limit = 3800) {
+  const chunks = [];
+  let rest = text;
+  while (rest.length > limit) {
+    let cut = rest.lastIndexOf('\n', limit);
+    if (cut < limit * 0.5) cut = rest.lastIndexOf(' ', limit);
+    if (cut < limit * 0.5) cut = limit;
+    chunks.push(rest.slice(0, cut).trim());
+    rest = rest.slice(cut).trim();
   }
+  if (rest) chunks.push(rest);
+  return chunks;
+}
 
+async function tg(botToken, method, body) {
+  const r = await fetch(`https://api.telegram.org/bot${botToken}/${method}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  });
+  return r.json();
+}
+
+async function sendLong(botToken, chatId, text, replyMarkup) {
+  const clean = cleanText(text);
+  const chunks = splitMessage(clean);
+  for (let i = 0; i < chunks.length; i++) {
+    await tg(botToken, 'sendChatAction', { chat_id: chatId, action: 'typing' });
+    await tg(botToken, 'sendMessage', {
+      chat_id: chatId,
+      text: escapeHtml(chunks[i]),
+      parse_mode: 'HTML',
+      ...(i === chunks.length - 1 && replyMarkup ? { reply_markup: replyMarkup } : {})
+    });
+  }
+}
+
+function addHistory(chatId, role, content) {
+  if (!history.has(chatId)) history.set(chatId, []);
+  const list = history.get(chatId);
+  list.push({ role, content: content.slice(0, 700) });
+  while (list.length > 8) list.shift();
+}
+
+async function downloadTelegramFile(botToken, fileId) {
+  const fileRes = await fetch(`https://api.telegram.org/bot${botToken}/getFile?file_id=${fileId}`);
+  const fileData = await fileRes.json();
+  const fileUrl = `https://api.telegram.org/file/bot${botToken}/${fileData.result.file_path}`;
+  const r = await fetch(fileUrl);
+  const buf = Buffer.from(await r.arrayBuffer());
+  return { buf, path: fileData.result.file_path };
+}
+
+async function transcribeVoice(botToken, groqKey, fileId) {
+  const { buf } = await downloadTelegramFile(botToken, fileId);
+  const form = new FormData();
+  form.append('file', new Blob([buf], { type: 'audio/ogg' }), 'voice.ogg');
+  form.append('model', 'whisper-large-v3-turbo');
+  form.append('language', 'fa');
+  const res = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+    method: 'POST',
+    headers: { 'Authorization': `Bearer ${groqKey}` },
+    body: form
+  });
+  const data = await res.json();
+  return data.text || '';
+}
+
+async function askGroq(groqKey, messages, model, useSearch) {
   const apiUrl = 'https://api.groq.com/openai/v1/chat/completions';
+  const payload = { model, messages, max_tokens: 1200 };
+  if (useSearch) {
+    payload.tools = [{ type: 'browser_search' }];
+    payload.tool_choice = 'auto';
+  }
+  const res = await fetch(apiUrl, {
+    method: 'POST',
+    headers: { 'Authorization': `Bearer ${groqKey}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+  return { ok: res.ok, data: await res.json() };
+}
 
+function makeKeyboard(chatId) {
+  const on = searchState.get(chatId) !== false;
+  return {
+    inline_keyboard: [[
+      { text: '🔄 دوباره', callback_data: 'retry' },
+      { text: on ? '🌐 وب‌گردی: روشن' : '🌐 وب‌گردی: خاموش', callback_data: 'toggle_search' },
+      { text: '🧹 پاک کردن حافظه', callback_data: 'clear' }
+    ]]
+  };
+}
+
+async function processRequest({ botToken, groqKey, chatId, text, images, isCallback, cbId }) {
+  const useSearch = searchState.get(chatId) !== false;
   const systemPrompt = {
     role: 'system',
-    content: "فقط به فارسی روان و با متن ساده پاسخ بده. هرگز از LaTeX، بک‌اسلش، آکولاد، علامت دلار، جدول مارک‌داون و ستاره (**) استفاده نکن. فرمول‌ها را با نمادهای ساده مثل ∂، ∇، ∫، ∑، √، ²، ³، ≈، ≠ بنویس. اگر کاربر درباره قیمت یا اطلاعات روز پرسید، مستقیم قیمت و جواب اصلی را بگو و لازم نیست نوع سکه را بپرسی؛ قیمت سکه تمام بهار آزادی (طرح جدید) را اعلام کن."
+    content: 'فقط به فارسی روان و متن ساده پاسخ بده. هرگز از LaTeX، بک‌اسلش، آکولاد، دلار، جدول مارک‌داون و ستاره استفاده نکن. فرمول‌ها را با نمادهای ساده مثل ∂، ∇، ∫، ∑، √، ²، ³، ≈، ≠ بنویس. برای قیمت یا خبر روز مستقیم جواب بده.'
   };
 
-  let messages = [systemPrompt];
-  const prev = history.get(chatId) || [];
-  messages.push(...prev);
-
+  let messages = [systemPrompt, ...(history.get(chatId) || [])];
   let model = 'openai/gpt-oss-120b';
 
   if (text) {
     messages.push({ role: 'user', content: text });
-    addToHistory(chatId, 'user', text);
-  } else if (photo) {
-    const fileId = photo[photo.length - 1].file_id;
-    const fileRes = await fetch(`https://api.telegram.org/bot${botToken}/getFile?file_id=${fileId}`);
-    const fileData = await fileRes.json();
-    const fileUrl = `https://api.telegram.org/file/bot${botToken}/${fileData.result.file_path}`;
-    
-    const imgRes = await fetch(fileUrl);
-    const imgBuffer = await imgRes.arrayBuffer();
-    const base64 = Buffer.from(imgBuffer).toString('base64');
-    
-    const caption = payload.message.caption || 'این عکس رو برام تحلیل کن.';
-    messages.push({
-      role: 'user',
-      content: [
-        { type: 'text', text: caption },
-        { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${base64}` } }
-      ]
-    });
-    addToHistory(chatId, 'user', '[کاربر یک عکس فرستاد: ' + caption + ']');
+    addHistory(chatId, 'user', text);
+    lastUserMsg.set(chatId, text);
+  } else if (images && images.length > 0) {
+    const content = [{ type: 'text', text: images.caption || 'این عکس‌ها رو تحلیل کن.' }];
+    for (const img of images.list) content.push({ type: 'image_url', image_url: { url: `data:image/jpeg;base64,${img}` } });
+    messages.push({ role: 'user', content });
+    addHistory(chatId, 'user', '[عکس] ' + (images.caption || ''));
     model = 'qwen/qwen3.8-27b';
   }
 
-  if (messages.length <= 1) return;
+  await tg(botToken, 'sendChatAction', { chat_id: chatId, action: 'typing' });
 
-  try {
-    const useSearch = Boolean(text && !photo);
+  let res = await askGroq(groqKey, messages, model, useSearch && !images);
+  let data = res.data;
 
-    let groqRes = await fetch(apiUrl, {
-      method: 'POST',
-      headers: { 'Authorization': `Bearer ${groqKey}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model,
-        messages,
-        max_tokens: 1024,
-        ...(useSearch ? { tools: [{ type: "browser_search" }], tool_choice: "auto" } : {})
-      })
+  if ((!res.ok || data.error) && model === 'openai/gpt-oss-120b') {
+    res = await askGroq(groqKey, messages, 'openai/gpt-oss-20b', useSearch && !images);
+    data = res.data;
+  }
+  if (!res.ok || data.error) {
+    res = await askGroq(groqKey, messages, 'openai/gpt-oss-120b', false);
+    data = res.data;
+  }
+
+  let reply = (data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content)
+    ? data.choices[0].message.content
+    : 'متاسفانه الان نتونستم جواب کامل بگیرم. لطفاً دوباره بپرس.';
+
+  addHistory(chatId, 'assistant', reply);
+  await sendLong(botToken, chatId, reply, makeKeyboard(chatId));
+
+  if (isCallback && cbId) await tg(botToken, 'answerCallbackQuery', { callback_query_id: cbId });
+}
+
+app.post('/', async (req, res) => {
+  res.status(200).send('OK');
+  const payload = req.body;
+  const botToken = process.env.TELEGRAM_AVAILABLE_TOKENS;
+  const groqKey = process.env.API_KEY;
+  if (!botToken || !groqKey) return;
+
+  if (payload.callback_query) {
+    const cb = payload.callback_query;
+    const chatId = cb.message.chat.id;
+    const userId = cb.from.id;
+    if (ownerId && userId !== ownerId) {
+      await tg(botToken, 'answerCallbackQuery', { callback_query_id: cb.id, text: 'این بات شخصیه!' });
+      return;
+    }
+    if (cb.data === 'clear') {
+      history.delete(chatId);
+      await tg(botToken, 'answerCallbackQuery', { callback_query_id: cb.id, text: '🧹 حافظه پاک شد' });
+      await tg(botToken, 'sendMessage', { chat_id: chatId, text: '🧹 حافظه گفتگو پاک شد.' });
+    } else if (cb.data === 'toggle_search') {
+      const cur = searchState.get(chatId) !== false;
+      searchState.set(chatId, !cur);
+      await tg(botToken, 'answerCallbackQuery', { callback_query_id: cb.id, text: !cur ? 'وب‌گردی روشن شد' : 'وب‌گردی خاموش شد' });
+      await tg(botToken, 'editMessageReplyMarkup', { chat_id: chatId, message_id: cb.message.message_id, reply_markup: makeKeyboard(chatId) });
+    } else if (cb.data === 'retry') {
+      const last = lastUserMsg.get(chatId);
+      if (last) await processRequest({ botToken, groqKey, chatId, text: last, isCallback: true, cbId: cb.id });
+      else await tg(botToken, 'answerCallbackQuery', { callback_query_id: cb.id, text: 'پیام قبلی پیدا نشد' });
+    }
+    return;
+  }
+
+  if (!payload.message) return;
+  const msg = payload.message;
+  const chatId = msg.chat.id;
+  const userId = msg.from ? msg.from.id : chatId;
+  let text = msg.text || '';
+  const chatType = msg.chat.type;
+
+  if (!botUsername) {
+    const me = await tg(botToken, 'getMe', {});
+    if (me.ok) botUsername = me.result.username;
+  }
+
+  if (text === '/id' || text.startsWith('/id@')) {
+    await tg(botToken, 'sendMessage', { chat_id: chatId, text: `آیدی عددی شما: ${userId}\nآیدی چت: ${chatId}` });
+    return;
+  }
+
+  if (!ownerId && chatType === 'private') {
+    ownerId = userId;
+    await tg(botToken, 'sendMessage', {
+      chat_id: chatId,
+      text: `🔒 بات به آیدی شما قفل شد (${ownerId}).\nبرای دائمی شدن بعد از ری‌استارت، در رندر متغیر ALLOWED_USERS را برابر ${ownerId} بگذارید.`
     });
+  }
 
-    let data = await groqRes.json();
+  if (ownerId && userId !== ownerId && chatType === 'private') {
+    await tg(botToken, 'sendMessage', { chat_id: chatId, text: '⛔️ این بات شخصی است و به شما دسترسی ندارد.' });
+    return;
+  }
 
-    // اگر مدل ۱۲۰بی به خاطر حجم جستجو ارور داد، با مدل سبک‌تر ۲۰بی و جستجو دوباره امتحان کن
-    if ((!groqRes.ok || (data.error && data.error.code === 'context_length_exceeded')) && useSearch) {
-      groqRes = await fetch(apiUrl, {
-        method: 'POST',
-        headers: { 'Authorization': `Bearer ${groqKey}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          model: 'openai/gpt-oss-20b',
-          messages,
-          max_tokens: 1024,
-          tools: [{ type: "browser_search" }],
-          tool_choice: "auto"
-        })
-      });
-      data = await groqRes.json();
+  if (chatType === 'group' || chatType === 'supergroup') {
+    const isReplyToBot = msg.reply_to_message && msg.reply_to_message.from && msg.reply_to_message.from.is_bot;
+    const isMention = text && botUsername && text.includes('@' + botUsername);
+    const isCmd = text.startsWith('/');
+    if (!isReplyToBot && !isMention && !isCmd) return;
+    if (botUsername) text = text.replace(new RegExp('@' + botUsername, 'gi'), '').trim();
+  }
+
+  if (text === '/start') {
+    await tg(botToken, 'sendMessage', { chat_id: chatId, text: 'سلام! من Deepy هستم. متن بفرست، عکس بفرست، یا ویس بگیر و بفرست تا جوابت رو بدم. 🌟' });
+    return;
+  }
+
+  const voiceId = msg.voice?.file_id || msg.audio?.file_id || msg.video_note?.file_id;
+  if (voiceId) {
+    await tg(botToken, 'sendChatAction', { chat_id: chatId, action: 'typing' });
+    try {
+      const tr = await transcribeVoice(botToken, groqKey, voiceId);
+      if (!tr) {
+        await tg(botToken, 'sendMessage', { chat_id: chatId, text: 'نتونستم صدای ویس رو تشخیص بدم.' });
+        return;
+      }
+      await tg(botToken, 'sendMessage', { chat_id: chatId, text: `🎤 متن ویس:\n${tr}` });
+      await processRequest({ botToken, groqKey, chatId, text: tr });
+    } catch (e) {
+      await tg(botToken, 'sendMessage', { chat_id: chatId, text: 'خطا در پردازش ویس: ' + e.message });
     }
+    return;
+  }
 
-    // اگر باز هم ارور داد، بدون ابزار جستجو جواب بده
-    if (!groqRes.ok || data.error) {
-      groqRes = await fetch(apiUrl, {
-        method: 'POST',
-        headers: { 'Authorization': `Bearer ${groqKey}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          model: 'openai/gpt-oss-120b',
-          messages,
-          max_tokens: 1024
-        })
-      });
-      data = await groqRes.json();
+  if (msg.document) {
+    const doc = msg.document;
+    const mime = doc.mime_type || '';
+    const fileName = doc.file_name || '';
+    await tg(botToken, 'sendChatAction', { chat_id: chatId, action: 'typing' });
+    try {
+      const { buf } = await downloadTelegramFile(botToken, doc.file_id);
+      if (mime.startsWith('image/')) {
+        const base64 = buf.toString('base64');
+        await processRequest({ botToken, groqKey, chatId, images: { list: [base64], caption: msg.caption || 'این عکس رو تحلیل کن.' } });
+      } else if (mime.startsWith('text/') || /\.(txt|md|csv|json|js|py|html)$/i.test(fileName)) {
+        const contentText = buf.toString('utf8').slice(0, 6000);
+        const prompt = `محتوای فایل (${fileName}):\n${contentText}\n\n${msg.caption || 'این فایل رو تحلیل کن.'}`;
+        await processRequest({ botToken, groqKey, chatId, text: prompt });
+      } else if (mime === 'application/pdf' || /\.pdf$/i.test(fileName)) {
+        try {
+          const pdfMod = await import('pdf-parse');
+          const pdfData = await pdfMod.default(buf);
+          const contentText = (pdfData.text || '').slice(0, 6000);
+          const prompt = `محتوای PDF (${fileName}):\n${contentText}\n\n${msg.caption || 'این PDF رو خلاصه کن.'}`;
+          await processRequest({ botToken, groqKey, chatId, text: prompt });
+        } catch {
+          await tg(botToken, 'sendMessage', { chat_id: chatId, text: 'برای خواندن PDF باید کتابخانه pdf-parse را به package.json اضافه کنی.' });
+        }
+      } else {
+        await tg(botToken, 'sendMessage', { chat_id: chatId, text: 'فعلاً فقط عکس، فایل متنی و PDF پشتیبانی می‌شود.' });
+      }
+    } catch (e) {
+      await tg(botToken, 'sendMessage', { chat_id: chatId, text: 'خطا در خواندن فایل: ' + e.message });
     }
+    return;
+  }
 
-    let reply = "";
-    if (data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content) {
-      reply = data.choices[0].message.content;
+  if (msg.photo && msg.photo.length > 0) {
+    const fileId = msg.photo[msg.photo.length - 1].file_id;
+    const caption = msg.caption || '';
+    const groupId = msg.media_group_id;
+    if (groupId) {
+      if (!mediaGroups.has(groupId)) mediaGroups.set(groupId, { chatId, ids: [], caption, timer: null });
+      const g = mediaGroups.get(groupId);
+      g.ids.push(fileId);
+      if (caption) g.caption = caption;
+      if (g.timer) clearTimeout(g.timer);
+      g.timer = setTimeout(async () => {
+        mediaGroups.delete(groupId);
+        const list = [];
+        for (const id of g.ids.slice(0, 5)) {
+          try {
+            const { buf } = await downloadTelegramFile(botToken, id);
+            list.push(buf.toString('base64'));
+          } catch {}
+        }
+        if (list.length) await processRequest({ botToken, groqKey, chatId: g.chatId, images: { list, caption: g.caption } });
+      }, 1500);
+      return;
     } else {
-      reply = "متاسفانه الان نتونستم جواب رو کامل بگیرم. لطفاً دوباره سوالت رو بپرس.";
+      const { buf } = await downloadTelegramFile(botToken, fileId);
+      await processRequest({ botToken, groqKey, chatId, images: { list: [buf.toString('base64')], caption } });
+      return;
     }
+  }
 
-    reply = cleanText(reply);
-    addToHistory(chatId, 'assistant', reply);
-
-    await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chat_id: chatId, text: reply })
-    });
-  } catch (error) {
-    await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chat_id: chatId, text: "ارور شبکه: " + error.message })
-    });
+  if (text) {
+    await processRequest({ botToken, groqKey, chatId, text });
   }
 });
 
