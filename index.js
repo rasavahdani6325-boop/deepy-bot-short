@@ -2,6 +2,40 @@ import express from 'express';
 const app = express();
 app.use(express.json());
 
+function cleanText(s) {
+  if (!s) return '';
+  s = s.replace(/^#{1,6}\s*/gm, '');
+  s = s.replace(/^---+$/gm, '');
+  s = s.replace(/^\|?[\s:-]+\|[\s|:-]*$/gm, '');
+  s = s.replace(/\|/g, ' - ');
+  s = s.replace(/\$\$?/g, '');
+  s = s.replace(/\\\[|\\\]|\\\(|\\\)/g, '');
+
+  for (let i = 0; i < 5; i++) {
+    s = s.replace(/\\[dt]?frac\{([^{}]+)\}\{([^{}]+)\}/g, '($1)/($2)');
+    s = s.replace(/\\sqrt\{([^{}]+)\}/g, '√($1)');
+    s = s.replace(/\\(?:text|mathbf|mathrm|mathbb|mathcal|boldsymbol|vec|hat|bar|overline|underline)\{([^{}]*)\}/g, '$1');
+  }
+
+  const map = {
+    '\\partial': '∂', '\\nabla': '∇', '\\cdot': '·', '\\times': '×', '\\div': '÷',
+    '\\approx': '≈', '\\neq': '≠', '\\ne': '≠', '\\leq': '≤', '\\le': '≤',
+    '\\geq': '≥', '\\ge': '≥', '\\infty': '∞', '\\sum': '∑', '\\int': '∫',
+    '\\Delta': 'Δ', '\\delta': 'δ', '\\alpha': 'α', '\\beta': 'β', '\\gamma': 'γ',
+    '\\theta': 'θ', '\\lambda': 'λ', '\\mu': 'μ', '\\pi': 'π', '\\sigma': 'σ',
+    '\\phi': 'φ', '\\omega': 'ω', '\\in': '∈', '\\to': '→', '\\rightarrow': '→',
+    '\\left': '', '\\right': '', '\\,': ' ', '\\;': ' ', '\\!': '', '\\quad': '  '
+  };
+  for (const [k, v] of Object.entries(map)) {
+    s = s.replaceAll(k, v);
+  }
+
+  s = s.replace(/\^\{2\}/g, '²').replace(/\^\{3\}/g, '³').replace(/\^2/g, '²').replace(/\^3/g, '³');
+  s = s.replace(/\^\{([^{}]+)\}/g, '^($1)').replace(/_\{([^{}]+)\}/g, '_$1');
+  s = s.replace(/\\[a-zA-Z]+/g, '').replace(/\\/g, '');
+  return s.trim();
+}
+
 app.post('/', async (req, res) => {
   res.status(200).send('OK');
   
@@ -18,7 +52,7 @@ app.post('/', async (req, res) => {
     await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chat_id: chatId, text: "ارور: کلید API_KEY در رندر تنظیم نشده!" })
+      body: JSON.stringify({ chat_id: chatId, text: "ارور: کلید API_KEY تنظیم نشده!" })
     });
     return;
   }
@@ -27,7 +61,7 @@ app.post('/', async (req, res) => {
 
   const systemPrompt = {
     role: 'system',
-    content: "تو یک دستیار فارسی‌زبان هستی. پاسخ‌ها را به فارسی روان بنویس. قانون بسیار مهم: هرگز از فرمول‌های لاتک (LaTeX) مثل \\(، \\)، \\[، \\]، $، \\frac، \\int، \\sum، \\partial و یا جدول‌های مارک‌داون (|) و علامت‌های ** استفاده نکن. به جای آن‌ها از نمادهای ساده یونیکد مثل ∫، ∑، √، ²، ³، ∂، dy/dx، Δ و متن ساده استفاده کن. فرمول‌ها را در خط جداگانه و ساده بنویس."
+    content: "فقط به فارسی روان و با متن ساده پاسخ بده. هرگز از LaTeX، بک‌اسلش، آکولاد، علامت دلار، جدول مارک‌داون و کاراکتر | استفاده نکن. فرمول‌ها را با حروف و نمادهای ساده یونیکد مثل ∂، ∇، ∫، ∑، √، ²، ³، ≈، ≠ بنویس."
   };
 
   let messages = [systemPrompt];
@@ -70,7 +104,7 @@ app.post('/', async (req, res) => {
       ? data.choices[0].message.content 
       : "ارور گروک: " + JSON.stringify(data);
 
-    reply = reply.replace(/\*\*/g, '').replace(/\\\(/g, '').replace(/\\\)/g, '').replace(/\\\[/g, '').replace(/\\\]/g, '');
+    reply = cleanText(reply);
 
     await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
       method: 'POST',
