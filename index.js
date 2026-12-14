@@ -9,25 +9,38 @@ app.post('/', async (req, res) => {
   if (!payload || !payload.message) return;
 
   const chatId = payload.message.chat.id;
-  const text = payload.message.text;
+  const text = payload.message.text || "";
   const photo = payload.message.photo;
   const botToken = process.env.TELEGRAM_AVAILABLE_TOKENS;
   const groqKey = process.env.API_KEY;
   
+  // اگر کاربر /models فرستاد، لیست مدل‌های مجاز رو از گروک بگیر و بفرست
+  if (text.trim() === '/models') {
+    const mRes = await fetch('https://api.groq.com/openai/v1/models', {
+      headers: { 'Authorization': `Bearer ${groqKey}` }
+    });
+    const mData = await mRes.json();
+    let list = mData.data ? mData.data.map(m => m.id).join('\n') : JSON.stringify(mData);
+    await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: chatId, text: list })
+    });
+    return;
+  }
+
   if (!groqKey) {
     await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chat_id: chatId, text: "ارور: کلید API_KEY در رندر تنظیم نشده!" })
+      body: JSON.stringify({ chat_id: chatId, text: "ارور: کلید API_KEY نیست!" })
     });
     return;
   }
 
   const apiUrl = 'https://api.groq.com/openai/v1/chat/completions';
-
   let messages = [];
-  // مدل رو به مدل استاندارد و همیشه در دسترس گروک تغییر دادم
-  let model = 'llama3-70b-8192'; 
+  let model = 'llama-3.1-8b-instant';
 
   if (text) {
     messages = [{ role: 'user', content: text }];
@@ -36,12 +49,10 @@ app.post('/', async (req, res) => {
     const fileRes = await fetch(`https://api.telegram.org/bot${botToken}/getFile?file_id=${fileId}`);
     const fileData = await fileRes.json();
     const fileUrl = `https://api.telegram.org/file/bot${botToken}/${fileData.result.file_path}`;
-    
     const imgRes = await fetch(fileUrl);
     const imgBuffer = await imgRes.arrayBuffer();
     const base64 = Buffer.from(imgBuffer).toString('base64');
-    
-    const caption = payload.message.caption || 'این عکس رو برام تحلیل کن.';
+    const caption = payload.message.caption || 'این عکس رو تحلیل کن.';
     messages = [{
       role: 'user',
       content: [
@@ -60,16 +71,8 @@ app.post('/', async (req, res) => {
       headers: { 'Authorization': `Bearer ${groqKey}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ model, messages, max_tokens: 1024 })
     });
-
     const data = await groqRes.json();
-    let reply = "";
-    
-    if (data.choices && data.choices[0]) {
-      reply = data.choices[0].message.content;
-    } else {
-      reply = "ارور دقیق گروک: " + JSON.stringify(data);
-    }
-
+    let reply = (data.choices && data.choices[0]) ? data.choices[0].message.content : ("ارور: " + JSON.stringify(data));
     await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
