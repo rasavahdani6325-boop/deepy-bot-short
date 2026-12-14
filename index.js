@@ -2,9 +2,14 @@ import express from 'express';
 const app = express();
 app.use(express.json());
 
+// حافظه کوتاه‌مدت برای هر چت
+const history = new Map();
+
 function cleanText(s) {
   if (!s) return '';
   s = s.replace(/【[^】]*】/g, '');
+  s = s.replace(/\*\*(.*?)\*\*/g, '$1');
+  s = s.replace(/__(.*?)__/g, '$1');
   s = s.replace(/^#{1,6}\s*/gm, '');
   s = s.replace(/^---+$/gm, '');
   s = s.replace(/^\|?[\s:-]+\|[\s|:-]*$/gm, '');
@@ -37,6 +42,13 @@ function cleanText(s) {
   return s.trim();
 }
 
+function addToHistory(chatId, role, content) {
+  if (!history.has(chatId)) history.set(chatId, []);
+  const list = history.get(chatId);
+  list.push({ role, content: content.slice(0, 500) });
+  if (list.length > 8) list.shift(); // فقط ۴ نوبت آخر ذخیره بشه
+}
+
 app.post('/', async (req, res) => {
   res.status(200).send('OK');
   
@@ -62,14 +74,18 @@ app.post('/', async (req, res) => {
 
   const systemPrompt = {
     role: 'system',
-    content: "فقط به فارسی روان و با متن ساده پاسخ بده. هرگز از LaTeX، بک‌اسلش، آکولاد، علامت دلار، جدول مارک‌داون و کاراکتر | استفاده نکن. فرمول‌ها را با حروف و نمادهای ساده یونیکد مثل ∂، ∇، ∫، ∑، √، ²، ³، ≈، ≠ بنویس. برای جستجوی وب همیشه از عبارت‌های دقیق و کوتاه استفاده کن."
+    content: "فقط به فارسی روان و با متن ساده پاسخ بده. هرگز از LaTeX، بک‌اسلش، آکولاد، علامت دلار، جدول مارک‌داون و ستاره (**) استفاده نکن. فرمول‌ها را با نمادهای ساده مثل ∂، ∇، ∫، ∑، √، ²، ³، ≈، ≠ بنویس. اگر کاربر درباره قیمت یا اطلاعات روز پرسید، مستقیم قیمت و جواب اصلی را بگو و لازم نیست نوع سکه را بپرسی؛ قیمت سکه تمام بهار آزادی (طرح جدید) را اعلام کن."
   };
 
   let messages = [systemPrompt];
+  const prev = history.get(chatId) || [];
+  messages.push(...prev);
+
   let model = 'openai/gpt-oss-120b';
 
   if (text) {
     messages.push({ role: 'user', content: text });
+    addToHistory(chatId, 'user', text);
   } else if (photo) {
     const fileId = photo[photo.length - 1].file_id;
     const fileRes = await fetch(`https://api.telegram.org/bot${botToken}/getFile?file_id=${fileId}`);
@@ -88,6 +104,7 @@ app.post('/', async (req, res) => {
         { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${base64}` } }
       ]
     });
+    addToHistory(chatId, 'user', '[کاربر یک عکس فرستاد: ' + caption + ']');
     model = 'qwen/qwen3.8-27b';
   }
 
@@ -109,8 +126,24 @@ app.post('/', async (req, res) => {
 
     let data = await groqRes.json();
 
-    // اگر جستجو حجم کانتکست رو پر کرد، بدون ابزار دوباره امتحان کن
-    if (!groqRes.ok || (data.error && data.error.code === 'context_length_exceeded')) {
+    // اگر مدل ۱۲۰بی به خاطر حجم جستجو ارور داد، با مدل سبک‌تر ۲۰بی و جستجو دوباره امتحان کن
+    if ((!groqRes.ok || (data.error && data.error.code === 'context_length_exceeded')) && useSearch) {
+      groqRes = await fetch(apiUrl, {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${groqKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: 'openai/gpt-oss-20b',
+          messages,
+          max_tokens: 1024,
+          tools: [{ type: "browser_search" }],
+          tool_choice: "auto"
+        })
+      });
+      data = await groqRes.json();
+    }
+
+    // اگر باز هم ارور داد، بدون ابزار جستجو جواب بده
+    if (!groqRes.ok || data.error) {
       groqRes = await fetch(apiUrl, {
         method: 'POST',
         headers: { 'Authorization': `Bearer ${groqKey}`, 'Content-Type': 'application/json' },
@@ -127,10 +160,11 @@ app.post('/', async (req, res) => {
     if (data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content) {
       reply = data.choices[0].message.content;
     } else {
-      reply = "متاسفانه الان نتونستم جواب رو کامل بگیرم. لطفاً کمی دقیق‌تر یا کوتاه‌تر سوالت رو بپرس.";
+      reply = "متاسفانه الان نتونستم جواب رو کامل بگیرم. لطفاً دوباره سوالت رو بپرس.";
     }
 
     reply = cleanText(reply);
+    addToHistory(chatId, 'assistant', reply);
 
     await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
       method: 'POST',
