@@ -18,6 +18,216 @@ const GROQ_API_KEY = process.env.API_KEY;
 const OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY;
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
 
+const SYMBOL_MAP = {
+  '\\partial': '∂', '\\nabla': '∇', '\\cdot': '·', '\\times': '×', '\\div': '÷',
+  '\\approx': '≈', '\\neq': '≠', '\\ne': '≠', '\\leq': '≤', '\\le': '≤',
+  '\\geq': '≥', '\\ge': '≥', '\\infty': '∞', '\\sum': '∑', '\\prod': '∏',
+  '\\int': '∫', '\\oint': '∮', '\\pm': '±', '\\mp': '∓', '\\propto': '∝', '\\equiv': '≡',
+  '\\in': '∈', '\\notin': '∉', '\\subset': '⊂', '\\subseteq': '⊆', '\\supset': '⊃',
+  '\\cup': '∪', '\\cap': '∩', '\\emptyset': '∅', '\\varnothing': '∅',
+  '\\to': '→', '\\rightarrow': '→', '\\Rightarrow': '⇒', '\\leftarrow': '←', '\\leftrightarrow': '↔',
+  '\\ln': 'ln', '\\log': 'log', '\\lg': 'lg', '\\exp': 'exp',
+  '\\sin': 'sin', '\\cos': 'cos', '\\tan': 'tan', '\\cot': 'cot', '\\sec': 'sec', '\\csc': 'csc',
+  '\\arcsin': 'arcsin', '\\arccos': 'arccos', '\\arctan': 'arctan',
+  '\\sinh': 'sinh', '\\cosh': 'cosh', '\\tanh': 'tanh',
+  '\\lim': 'lim', '\\max': 'max', '\\min': 'min', '\\det': 'det', '\\sup': 'sup', '\\inf': 'inf',
+  '\\zeta': 'ζ', '\\eta': 'η', '\\Delta': 'Δ', '\\delta': 'δ', '\\Gamma': 'Γ', '\\gamma': 'γ',
+  '\\Theta': 'Θ', '\\theta': 'θ', '\\vartheta': 'θ', '\\Lambda': 'Λ', '\\lambda': 'λ',
+  '\\mu': 'μ', '\\Pi': 'Π', '\\pi': 'π', '\\rho': 'ρ', '\\Sigma': 'Σ', '\\sigma': 'σ',
+  '\\tau': 'τ', '\\phi': 'φ', '\\varphi': 'φ', '\\Phi': 'Φ', '\\chi': 'χ',
+  '\\psi': 'ψ', '\\Psi': 'Ψ', '\\omega': 'ω', '\\Omega': 'Ω',
+  '\\alpha': 'α', '\\beta': 'β', '\\epsilon': 'ε', '\\varepsilon': 'ε',
+  '\\xi': 'ξ', '\\kappa': 'κ', '\\nu': 'ν'
+};
+
+function findMatchingBrace(s, openIdx) {
+  if (s[openIdx] !== '{') return -1;
+  let depth = 0;
+  for (let i = openIdx; i < s.length; i++) {
+    if (s[i] === '{') depth++;
+    else if (s[i] === '}') {
+      depth--;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+function convertLatex(s) {
+  let out = '';
+  let i = 0;
+  while (i < s.length) {
+    if (s[i] === '\\') {
+      // \\ 换行 + 可选 [4pt]
+      if (s.slice(i, i + 2) === '\\\\') {
+        i += 2;
+        if (s[i] === '[') {
+          const endB = s.indexOf(']', i);
+          if (endB !== -1) i = endB + 1;
+        }
+        out += '\n';
+        continue;
+      }
+
+      // \frac, \dfrac, \tfrac
+      let m = s.slice(i).match(/^\\([dt]?frac)/);
+      if (m) {
+        i += m[0].length;
+        while (s[i] === ' ') i++;
+        let num = '';
+        if (s[i] === '{') {
+          const end = findMatchingBrace(s, i);
+          if (end !== -1) {
+            num = convertLatex(s.slice(i + 1, end));
+            i = end + 1;
+          }
+        } else if (i < s.length) {
+          num = s[i++];
+        }
+        while (s[i] === ' ') i++;
+        let den = '';
+        if (s[i] === '{') {
+          const end = findMatchingBrace(s, i);
+          if (end !== -1) {
+            den = convertLatex(s.slice(i + 1, end));
+            i = end + 1;
+          }
+        } else if (i < s.length) {
+          den = s[i++];
+        }
+        const wrap = (x) => /^[0-9a-zA-Zα-ωΑ-Ω∂√]+$/.test(x) ? x : `(${x})`;
+        out += `${wrap(num)}/${wrap(den)}`;
+        continue;
+      }
+
+      // \sqrt[...]{...} 或 \sqrt{...} 或 \sqrt k
+      m = s.slice(i).match(/^\\sqrt/);
+      if (m) {
+        i += m[0].length;
+        while (s[i] === ' ') i++;
+        let rootN = '';
+        if (s[i] === '[') {
+          const endB = s.indexOf(']', i);
+          if (endB !== -1) {
+            rootN = convertLatex(s.slice(i + 1, endB));
+            i = endB + 1;
+            while (s[i] === ' ') i++;
+          }
+        }
+        let body = '';
+        if (s[i] === '{') {
+          const end = findMatchingBrace(s, i);
+          if (end !== -1) {
+            body = convertLatex(s.slice(i + 1, end));
+            i = end + 1;
+          }
+        } else if (i < s.length) {
+          const tok = s.slice(i).match(/^[a-zA-Z0-9α-ωΑ-Ω]+/);
+          if (tok) {
+            body = tok[0];
+            i += body.length;
+          } else {
+            body = s[i++];
+          }
+        }
+        out += rootN ? `(${rootN})√(${body})` : `√(${body})`;
+        continue;
+      }
+
+      // \text{...}, \mathrm{...} 等
+      m = s.slice(i).match(/^\\(?:text|textbf|textit|mathbf|mathrm|mathbb|mathcal|boldsymbol|vec|hat|bar|overline|underline|operatorname|mbox)/);
+      if (m) {
+        i += m[0].length;
+        while (s[i] === ' ') i++;
+        if (s[i] === '{') {
+          const end = findMatchingBrace(s, i);
+          if (end !== -1) {
+            out += convertLatex(s.slice(i + 1, end));
+            i = end + 1;
+            continue;
+          }
+        }
+      }
+
+      // \left, \right, \displaystyle, \limits...
+      m = s.slice(i).match(/^\\(left|right|displaystyle|limits|nolimits|quad|qquad|,|;|:|!)/);
+      if (m) {
+        const cmd = m[1];
+        i += m[0].length;
+        if (cmd === 'quad') out += '  ';
+        else if (cmd === 'qquad') out += '   ';
+        else if (cmd === ',' || cmd === ';' || cmd === ':') out += ' ';
+        continue;
+      }
+
+      // \begin{...}, \end{...}
+      m = s.slice(i).match(/^\\(begin|end)/);
+      if (m) {
+        i += m[0].length;
+        while (s[i] === ' ') i++;
+        if (s[i] === '{') {
+          const end = findMatchingBrace(s, i);
+          if (end !== -1) i = end + 1;
+        }
+        continue;
+      }
+
+      // 已知符号
+      m = s.slice(i).match(/^\\([a-zA-Z]+)/);
+      if (m) {
+        const cmd = '\\' + m[1];
+        out += SYMBOL_MAP[cmd] !== undefined ? SYMBOL_MAP[cmd] : m[1];
+        i += m[0].length;
+        continue;
+      }
+
+      // 转义字符 \{ \} \% \$
+      if (s[i + 1] === '{' || s[i + 1] === '}' || s[i + 1] === '%' || s[i + 1] === '$') {
+        out += s[i + 1];
+        i += 2;
+        continue;
+      }
+
+      i++;
+      continue;
+    }
+
+    // 上下标 ^ 和 _
+    if (s[i] === '^' || s[i] === '_') {
+      const op = s[i++];
+      while (s[i] === ' ') i++;
+      let arg = '';
+      if (s[i] === '{') {
+        const end = findMatchingBrace(s, i);
+        if (end !== -1) {
+          arg = convertLatex(s.slice(i + 1, end));
+          i = end + 1;
+        }
+      } else if (i < s.length) {
+        const tok = s.slice(i).match(/^[a-zA-Z0-9α-ωΑ-Ω∞+\-]+/);
+        if (tok) {
+          arg = tok[0];
+          i += arg.length;
+        } else {
+          arg = s[i++];
+        }
+      }
+      if (op === '^') {
+        if (arg === '2') out += '²';
+        else if (arg === '3') out += '³';
+        else if (/^[a-zA-Z0-9α-ωΑ-Ω]+$/.test(arg)) out += '^' + arg;
+        else out += '^(' + arg + ')';
+      } else {
+        out += '_' + (/^[a-zA-Z0-9α-ωΑ-Ω]+$/.test(arg) ? arg : '(' + arg + ')');
+      }
+      continue;
+    }
+
+    out += s[i++];
+  }
+  return out;
+}
+
 function cleanText(s) {
   if (!s) return '';
   s = s.replace(/【[^】]*】/g, '');
@@ -29,52 +239,10 @@ function cleanText(s) {
   s = s.replace(/\|/g, ' - ');
   s = s.replace(/\$\$?/g, '');
   s = s.replace(/\\\[|\\\]|\\\(|\\\)/g, '');
-  s = s.replace(/\\begin\{[^}]+\}|\\end\{[^}]+\}/g, '');
-  s = s.replace(/\\left|\\right|\\displaystyle|\\limits|\\nolimits/g, '');
-  s = s.replace(/\\\\\s*\[[^\]]*\]/g, '\n');
-  s = s.replace(/\\\\/g, '\n');
   s = s.replace(/\s*&\s*/g, ' ');
 
-  for (let i = 0; i < 6; i++) {
-    s = s.replace(/\\[dt]?frac\{([^{}]+)\}\{([^{}]+)\}/g, '($1)/($2)');
-    s = s.replace(/\\[dt]?frac([0-9a-zA-Z])([0-9a-zA-Z])/g, '($1)/($2)');
-    s = s.replace(/\\sqrt\[([^\]]+)\]\{([^{}]+)\}/g, '($1)√($2)');
-    s = s.replace(/\\sqrt\{([^{}]+)\}/g, '√($1)');
-    s = s.replace(/\\(?:text|textbf|textit|mathbf|mathrm|mathbb|mathcal|boldsymbol|vec|hat|bar|overline|underline|operatorname|mbox)\{([^{}]*)\}/g, '$1');
-  }
+  s = convertLatex(s);
 
-  const map = {
-    '\\partial': '∂', '\\nabla': '∇', '\\cdot': '·', '\\times': '×', '\\div': '÷',
-    '\\approx': '≈', '\\neq': '≠', '\\ne': '≠', '\\leq': '≤', '\\le': '≤',
-    '\\geq': '≥', '\\ge': '≥', '\\infty': '∞', '\\sum': '∑', '\\int': '∫',
-    '\\prod': '∏', '\\pm': '±', '\\mp': '∓', '\\propto': '∝', '\\equiv': '≡',
-    '\\ln': 'ln', '\\log': 'log', '\\lg': 'lg', '\\exp': 'exp',
-    '\\sin': 'sin', '\\cos': 'cos', '\\tan': 'tan', '\\cot': 'cot',
-    '\\sec': 'sec', '\\csc': 'csc',
-    '\\arcsin': 'arcsin', '\\arccos': 'arccos', '\\arctan': 'arctan',
-    '\\sinh': 'sinh', '\\cosh': 'cosh', '\\tanh': 'tanh',
-    '\\lim': 'lim', '\\max': 'max', '\\min': 'min', '\\det': 'det',
-    '\\Delta': 'Δ', '\\delta': 'δ', '\\Gamma': 'Γ', '\\gamma': 'γ',
-    '\\Theta': 'Θ', '\\theta': 'θ', '\\vartheta': 'θ',
-    '\\Lambda': 'Λ', '\\lambda': 'λ', '\\mu': 'μ',
-    '\\Pi': 'Π', '\\pi': 'π', '\\rho': 'ρ',
-    '\\Sigma': 'Σ', '\\sigma': 'σ', '\\tau': 'τ',
-    '\\phi': 'φ', '\\varphi': 'φ', '\\Phi': 'Φ',
-    '\\chi': 'χ', '\\psi': 'ψ', '\\Psi': 'Ψ',
-    '\\omega': 'ω', '\\Omega': 'Ω',
-    '\\alpha': 'α', '\\beta': 'β', '\\epsilon': 'ε', '\\varepsilon': 'ε',
-    '\\zeta': 'ζ', '\\eta': 'η', '\\xi': 'ξ', '\\kappa': 'κ', '\\nu': 'ν',
-    '\\in': '∈', '\\notin': '∉', '\\subset': '⊂', '\\subseteq': '⊆',
-    '\\cup': '∪', '\\cap': '∩', '\\emptyset': '∅',
-    '\\to': '→', '\\rightarrow': '→', '\\Rightarrow': '⇒', '\\leftarrow': '←',
-    '\\,': ' ', '\\;': ' ', '\\:': ' ', '\\!': '', '\\quad': '  ', '\\qquad': '   '
-  };
-  for (const [k, v] of Object.entries(map)) s = s.replaceAll(k, v);
-
-  s = s.replace(/\^\{2\}/g, '²').replace(/\^\{3\}/g, '³')
-       .replace(/\^2/g, '²').replace(/\^3/g, '³');
-  s = s.replace(/\^\{([^{}]+)\}/g, '^($1)').replace(/_\{([^{}]+)\}/g, '_$1');
-  s = s.replace(/\\[a-zA-Z]+/g, '').replace(/\\/g, '');
   s = s.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n');
   return s.trim();
 }
