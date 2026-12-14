@@ -116,6 +116,10 @@ function convertLatex(s) {
         }
         const wrap = (x) => /^[0-9a-zA-Zα-ωΑ-Ω∂√]+$/.test(x) ? x : `(${x})`;
         out += `${wrap(num)}/${wrap(den)}`;
+        // اگر بعد از کسر حرف/عدد/دستور آمده باشد، یک فاصله بگذار تا به هم نچسبند (مثل d/dx Li_2)
+        if (i < s.length && /[a-zA-Z0-9\\]/.test(s[i])) {
+          out += ' ';
+        }
         continue;
       }
 
@@ -196,7 +200,7 @@ function convertLatex(s) {
       if (m) {
         const matched = m[0];
         i += matched.length;
-        if (matched === '\\left' || matched === 'right') {
+        if (matched === '\\left' || matched === '\\right') {
           if (s[i] === '.') i++;
         }
         continue;
