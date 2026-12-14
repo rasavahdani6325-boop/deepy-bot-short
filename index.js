@@ -24,11 +24,17 @@ app.post('/', async (req, res) => {
   }
 
   const apiUrl = 'https://api.groq.com/openai/v1/chat/completions';
-  let messages = [];
+
+  const systemPrompt = {
+    role: 'system',
+    content: "تو یک دستیار فارسی‌زبان هستی. پاسخ‌ها را به فارسی روان بنویس. قانون بسیار مهم: هرگز از فرمول‌های لاتک (LaTeX) مثل \\(، \\)، \\[، \\]، $، \\frac، \\int، \\sum، \\partial و یا جدول‌های مارک‌داون (|) و علامت‌های ** استفاده نکن. به جای آن‌ها از نمادهای ساده یونیکد مثل ∫، ∑، √، ²، ³، ∂، dy/dx، Δ و متن ساده استفاده کن. فرمول‌ها را در خط جداگانه و ساده بنویس."
+  };
+
+  let messages = [systemPrompt];
   let model = 'openai/gpt-oss-120b';
 
   if (text) {
-    messages = [{ role: 'user', content: text }];
+    messages.push({ role: 'user', content: text });
   } else if (photo) {
     const fileId = photo[photo.length - 1].file_id;
     const fileRes = await fetch(`https://api.telegram.org/bot${botToken}/getFile?file_id=${fileId}`);
@@ -40,29 +46,31 @@ app.post('/', async (req, res) => {
     const base64 = Buffer.from(imgBuffer).toString('base64');
     
     const caption = payload.message.caption || 'این عکس رو برام تحلیل کن.';
-    messages = [{
+    messages.push({
       role: 'user',
       content: [
         { type: 'text', text: caption },
         { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${base64}` } }
       ]
-    }];
+    });
     model = 'qwen/qwen3.8-27b';
   }
 
-  if (messages.length === 0) return;
+  if (messages.length <= 1) return;
 
   try {
     const groqRes = await fetch(apiUrl, {
       method: 'POST',
       headers: { 'Authorization': `Bearer ${groqKey}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model, messages, max_tokens: 1024 })
+      body: JSON.stringify({ model, messages, max_tokens: 2048 })
     });
 
     const data = await groqRes.json();
     let reply = (data.choices && data.choices[0]) 
       ? data.choices[0].message.content 
       : "ارور گروک: " + JSON.stringify(data);
+
+    reply = reply.replace(/\*\*/g, '').replace(/\\\(/g, '').replace(/\\\)/g, '').replace(/\\\[/g, '').replace(/\\\]/g, '');
 
     await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
       method: 'POST',
