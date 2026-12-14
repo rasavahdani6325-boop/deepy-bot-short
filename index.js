@@ -4,6 +4,7 @@ app.use(express.json());
 
 function cleanText(s) {
   if (!s) return '';
+  s = s.replace(/【[^】]*】/g, '');
   s = s.replace(/^#{1,6}\s*/gm, '');
   s = s.replace(/^---+$/gm, '');
   s = s.replace(/^\|?[\s:-]+\|[\s|:-]*$/gm, '');
@@ -61,15 +62,11 @@ app.post('/', async (req, res) => {
 
   const systemPrompt = {
     role: 'system',
-    content: "فقط به فارسی روان و با متن ساده پاسخ بده. هرگز از LaTeX، بک‌اسلش، آکولاد، علامت دلار، جدول مارک‌داون و کاراکتر | استفاده نکن. فرمول‌ها را با حروف و نمادهای ساده یونیکد مثل ∂، ∇، ∫، ∑، √، ²، ³، ≈، ≠ بنویس. برای رویدادها، قیمت‌ها یا اطلاعات روز، حتماً از ابزار جستجوی وب استفاده کن."
+    content: "فقط به فارسی روان و با متن ساده پاسخ بده. هرگز از LaTeX، بک‌اسلش، آکولاد، علامت دلار، جدول مارک‌داون و کاراکتر | استفاده نکن. فرمول‌ها را با حروف و نمادهای ساده یونیکد مثل ∂، ∇، ∫، ∑، √، ²، ³، ≈، ≠ بنویس. برای جستجوی وب همیشه از عبارت‌های دقیق و کوتاه استفاده کن."
   };
 
   let messages = [systemPrompt];
-  let requestBody = {
-    model: 'openai/gpt-oss-120b',
-    messages: messages,
-    max_tokens: 2048
-  };
+  let model = 'openai/gpt-oss-120b';
 
   if (text) {
     messages.push({ role: 'user', content: text });
@@ -91,34 +88,47 @@ app.post('/', async (req, res) => {
         { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${base64}` } }
       ]
     });
-    requestBody.model = 'qwen/qwen3.8-27b';
+    model = 'qwen/qwen3.8-27b';
   }
 
   if (messages.length <= 1) return;
 
   try {
+    const useSearch = Boolean(text && !photo);
+
     let groqRes = await fetch(apiUrl, {
       method: 'POST',
       headers: { 'Authorization': `Bearer ${groqKey}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        ...requestBody,
-        tools: [{ type: "browser_search" }],
-        tool_choice: "auto"
+        model,
+        messages,
+        max_tokens: 1024,
+        ...(useSearch ? { tools: [{ type: "browser_search" }], tool_choice: "auto" } : {})
       })
     });
 
-    if (!groqRes.ok && requestBody.model !== 'openai/gpt-oss-120b') {
+    let data = await groqRes.json();
+
+    // اگر جستجو حجم کانتکست رو پر کرد، بدون ابزار دوباره امتحان کن
+    if (!groqRes.ok || (data.error && data.error.code === 'context_length_exceeded')) {
       groqRes = await fetch(apiUrl, {
         method: 'POST',
         headers: { 'Authorization': `Bearer ${groqKey}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify(requestBody)
+        body: JSON.stringify({
+          model: 'openai/gpt-oss-120b',
+          messages,
+          max_tokens: 1024
+        })
       });
+      data = await groqRes.json();
     }
 
-    const data = await groqRes.json();
-    let reply = (data.choices && data.choices[0]) 
-      ? data.choices[0].message.content 
-      : "ارور گروک: " + JSON.stringify(data);
+    let reply = "";
+    if (data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content) {
+      reply = data.choices[0].message.content;
+    } else {
+      reply = "متاسفانه الان نتونستم جواب رو کامل بگیرم. لطفاً کمی دقیق‌تر یا کوتاه‌تر سوالت رو بپرس.";
+    }
 
     reply = cleanText(reply);
 
