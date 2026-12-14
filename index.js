@@ -30,24 +30,41 @@ function cleanText(s) {
   s = s.replace(/\$\$?/g, '');
   s = s.replace(/\\\[|\\\]|\\\(|\\\)/g, '');
   s = s.replace(/\\begin\{[^}]+\}|\\end\{[^}]+\}/g, '');
-  s = s.replace(/\\left|\\right/g, '');
+  s = s.replace(/\\left|\\right|\\displaystyle|\\limits|\\nolimits/g, '');
+  s = s.replace(/\\\\/g, '\n');
 
   for (let i = 0; i < 6; i++) {
     s = s.replace(/\\[dt]?frac\{([^{}]+)\}\{([^{}]+)\}/g, '($1)/($2)');
+    s = s.replace(/\\[dt]?frac([0-9a-zA-Z])([0-9a-zA-Z])/g, '($1)/($2)');
+    s = s.replace(/\\sqrt\[([^\]]+)\]\{([^{}]+)\}/g, '($1)√($2)');
     s = s.replace(/\\sqrt\{([^{}]+)\}/g, '√($1)');
-    s = s.replace(/\\(?:text|mathbf|mathrm|mathbb|mathcal|boldsymbol|vec|hat|bar|overline|underline|operatorname)\{([^{}]*)\}/g, '$1');
+    s = s.replace(/\\(?:text|textbf|textit|mathbf|mathrm|mathbb|mathcal|boldsymbol|vec|hat|bar|overline|underline|operatorname|mbox)\{([^{}]*)\}/g, '$1');
   }
 
   const map = {
     '\\partial': '∂', '\\nabla': '∇', '\\cdot': '·', '\\times': '×', '\\div': '÷',
     '\\approx': '≈', '\\neq': '≠', '\\ne': '≠', '\\leq': '≤', '\\le': '≤',
     '\\geq': '≥', '\\ge': '≥', '\\infty': '∞', '\\sum': '∑', '\\int': '∫',
-    '\\prod': '∏', '\\lim': 'lim', '\\Delta': 'Δ', '\\delta': 'δ',
-    '\\alpha': 'α', '\\beta': 'β', '\\gamma': 'γ', '\\theta': 'θ',
-    '\\lambda': 'λ', '\\mu': 'μ', '\\pi': 'π', '\\sigma': 'σ',
-    '\\phi': 'φ', '\\omega': 'ω', '\\in': '∈', '\\notin': '∉',
-    '\\to': '→', '\\rightarrow': '→', '\\Rightarrow': '⇒',
-    '\\,': ' ', '\\;': ' ', '\\!': '', '\\quad': '  ', '\\qquad': '   '
+    '\\prod': '∏', '\\pm': '±', '\\mp': '∓', '\\propto': '∝', '\\equiv': '≡',
+    '\\ln': 'ln', '\\log': 'log', '\\lg': 'lg', '\\exp': 'exp',
+    '\\sin': 'sin', '\\cos': 'cos', '\\tan': 'tan', '\\cot': 'cot',
+    '\\sec': 'sec', '\\csc': 'csc',
+    '\\arcsin': 'arcsin', '\\arccos': 'arccos', '\\arctan': 'arctan',
+    '\\sinh': 'sinh', '\\cosh': 'cosh', '\\tanh': 'tanh',
+    '\\lim': 'lim', '\\max': 'max', '\\min': 'min', '\\det': 'det',
+    '\\Delta': 'Δ', '\\delta': 'δ', '\\Gamma': 'Γ', '\\gamma': 'γ',
+    '\\Theta': 'Θ', '\\theta': 'θ', '\\vartheta': 'θ',
+    '\\Lambda': 'Λ', '\\lambda': 'λ', '\\mu': 'μ',
+    '\\Pi': 'Π', '\\pi': 'π', '\\rho': 'ρ', '\\sigma': 'Σ',
+    '\\Sigma': 'Σ', '\\tau': 'τ', '\\phi': 'φ', '\\varphi': 'φ',
+    '\\Phi': 'Φ', '\\chi': 'χ', '\\psi': 'ψ', '\\Psi': 'Ψ',
+    '\\omega': 'ω', '\\Omega': 'Ω',
+    '\\alpha': 'α', '\\beta': 'β', '\\epsilon': 'ε', '\\varepsilon': 'ε',
+    '\\zeta': 'ζ', '\\eta': 'η', '\\xi': 'ξ', '\\kappa': 'κ', '\\nu': 'ν',
+    '\\in': '∈', '\\notin': '∉', '\\subset': '⊂', '\\subseteq': '⊆',
+    '\\cup': '∪', '\\cap': '∩', '\\emptyset': '∅',
+    '\\to': '→', '\\rightarrow': '→', '\\Rightarrow': '⇒', '\\leftarrow': '←',
+    '\\,': ' ', '\\;': ' ', '\\:': ' ', '\\!': '', '\\quad': '  ', '\\qquad': '   '
   };
   for (const [k, v] of Object.entries(map)) s = s.replaceAll(k, v);
 
@@ -232,7 +249,7 @@ async function processRequest({ botToken, chatId, text, images, isCallback, cbId
     const useSearch = searchState.get(chatId) !== false;
     const systemPrompt = {
       role: 'system',
-      content: 'تو یک دستیار علمی، ریاضی و عمومی بسیار دقیق هستی. به فارسی روان پاسخ بده و کامل و گام‌به‌گام استدلال کن. برای نمایش فرمول‌ها در تلگرام، از LaTeX سنگین یا جدول مارک‌داون و ستاره استفاده نکن؛ به جای آن از نمادهای ساده مثل ∂، ∇، ∫، ∑، √، ²، ³، ≈، ≠، / و پرانتز استفاده کن. اگر سوال مربوط به قیمت، خبر یا اطلاعات لحظه‌ای است، جواب را مستقیم بگو و در صورت نیاز از جستجوی وب استفاده کن.'
+      content: 'تو یک دستیار علمی، ریاضی و عمومی بسیار دقیق هستی. به فارسی روان پاسخ بده و کامل و گام‌به‌گام استدلال کن. برای نمایش فرمول‌ها در تلگرام، از LaTeX سنگین یا جدول مارک‌داون و ستاره استفاده نکن؛ به جای آن از نمادهای ساده مثل ∂، ∇، ∫، ∑، √، ²، ³، ≈، ≠، / و پرانتز استفاده کن. توابع مثلثاتی و لگاریتمی را به صورت ln، sin، cos، tan، cot، sec بنویس و متغیرهای یونانی مثل θ، π، α، β را کامل بنویس. اگر سوال مربوط به قیمت، خبر یا اطلاعات لحظه‌ای است، جواب را مستقیم بگو و در صورت نیاز از جستجوی وب استفاده کن.'
     };
 
     let messages = [systemPrompt, ...(history.get(chatId) || [])];
