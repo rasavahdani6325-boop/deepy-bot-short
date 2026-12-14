@@ -61,11 +61,15 @@ app.post('/', async (req, res) => {
 
   const systemPrompt = {
     role: 'system',
-    content: "فقط به فارسی روان و با متن ساده پاسخ بده. هرگز از LaTeX، بک‌اسلش، آکولاد، علامت دلار، جدول مارک‌داون و کاراکتر | استفاده نکن. فرمول‌ها را با حروف و نمادهای ساده یونیکد مثل ∂، ∇، ∫، ∑، √، ²، ³، ≈، ≠ بنویس."
+    content: "فقط به فارسی روان و با متن ساده پاسخ بده. هرگز از LaTeX، بک‌اسلش، آکولاد، علامت دلار، جدول مارک‌داون و کاراکتر | استفاده نکن. فرمول‌ها را با حروف و نمادهای ساده یونیکد مثل ∂، ∇، ∫، ∑، √، ²، ³، ≈، ≠ بنویس. برای رویدادها، قیمت‌ها یا اطلاعات روز، حتماً از ابزار جستجوی وب استفاده کن."
   };
 
   let messages = [systemPrompt];
-  let model = 'openai/gpt-oss-120b';
+  let requestBody = {
+    model: 'openai/gpt-oss-120b',
+    messages: messages,
+    max_tokens: 2048
+  };
 
   if (text) {
     messages.push({ role: 'user', content: text });
@@ -87,17 +91,29 @@ app.post('/', async (req, res) => {
         { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${base64}` } }
       ]
     });
-    model = 'qwen/qwen3.8-27b';
+    requestBody.model = 'qwen/qwen3.8-27b';
   }
 
   if (messages.length <= 1) return;
 
   try {
-    const groqRes = await fetch(apiUrl, {
+    let groqRes = await fetch(apiUrl, {
       method: 'POST',
       headers: { 'Authorization': `Bearer ${groqKey}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model, messages, max_tokens: 2048 })
+      body: JSON.stringify({
+        ...requestBody,
+        tools: [{ type: "browser_search" }],
+        tool_choice: "auto"
+      })
     });
+
+    if (!groqRes.ok && requestBody.model !== 'openai/gpt-oss-120b') {
+      groqRes = await fetch(apiUrl, {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${groqKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(requestBody)
+      });
+    }
 
     const data = await groqRes.json();
     let reply = (data.choices && data.choices[0]) 
