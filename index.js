@@ -27,6 +27,7 @@ const SYMBOL_MAP = {
   '\\cup': '∪', '\\cap': '∩', '\\bigcup': '∪', '\\bigcap': '∩',
   '\\emptyset': '∅', '\\varnothing': '∅',
   '\\to': '→', '\\rightarrow': '→', '\\Rightarrow': '⇒', '\\leftarrow': '←', '\\leftrightarrow': '↔',
+  '\\cdots': '...', '\\ldots': '...', '\\dots': '...', '\\vdots': '⋮', '\\ddots': '⋱',
   '\\ln': 'ln', '\\log': 'log', '\\lg': 'lg', '\\exp': 'exp',
   '\\sin': 'sin', '\\cos': 'cos', '\\tan': 'tan', '\\cot': 'cot', '\\sec': 'sec', '\\csc': 'csc',
   '\\arcsin': 'arcsin', '\\arccos': 'arccos', '\\arctan': 'arctan',
@@ -59,7 +60,6 @@ function convertLatex(s) {
   let i = 0;
   while (i < s.length) {
     if (s[i] === '\\') {
-      // \\ 换行 + 可选 [2mm] / [4pt]
       if (s.slice(i, i + 2) === '\\\\') {
         i += 2;
         while (s[i] === ' ') i++;
@@ -71,7 +71,6 @@ function convertLatex(s) {
         continue;
       }
 
-      // 单字符转义命令：\, \; \: \! \{ \} \% \$ \& \# \_
       const next = s[i + 1];
       if (next === ',' || next === ';' || next === ':' || next === ' ') {
         out += ' ';
@@ -88,7 +87,6 @@ function convertLatex(s) {
         continue;
       }
 
-      // \frac, \dfrac, \tfrac
       let m = s.slice(i).match(/^\\([dt]?frac)(?![a-zA-Z])/);
       if (m) {
         i += m[0].length;
@@ -116,14 +114,10 @@ function convertLatex(s) {
         }
         const wrap = (x) => /^[0-9a-zA-Zα-ωΑ-Ω∂√]+$/.test(x) ? x : `(${x})`;
         out += `${wrap(num)}/${wrap(den)}`;
-        // اگر بعد از کسر حرف/عدد/دستور آمده باشد، یک فاصله بگذار تا به هم نچسبند (مثل d/dx Li_2)
-        if (i < s.length && /[a-zA-Z0-9\\]/.test(s[i])) {
-          out += ' ';
-        }
+        if (i < s.length && /[a-zA-Z0-9\\]/.test(s[i])) out += ' ';
         continue;
       }
 
-      // \sqrt[...]{...} 或 \sqrt{...} 或 \sqrt k
       m = s.slice(i).match(/^\\sqrt(?![a-zA-Z])/);
       if (m) {
         i += m[0].length;
@@ -157,7 +151,6 @@ function convertLatex(s) {
         continue;
       }
 
-      // \tag{...} -> (شماره معادله)
       m = s.slice(i).match(/^\\(?:tag|label)(?![a-zA-Z])/);
       if (m) {
         i += m[0].length;
@@ -173,14 +166,12 @@ function convertLatex(s) {
         continue;
       }
 
-      // \nonumber / \notag 直接删除
       m = s.slice(i).match(/^\\(?:nonumber|notag)(?![a-zA-Z])/);
       if (m) {
         i += m[0].length;
         continue;
       }
 
-      // 包装类命令：保留内部（含 \boxed）
       m = s.slice(i).match(/^\\(?:text|textbf|textit|mathbf|mathrm|mathbb|mathcal|boldsymbol|vec|hat|bar|overline|underline|operatorname|mbox|boxed|fbox)(?![a-zA-Z])/);
       if (m) {
         i += m[0].length;
@@ -195,7 +186,6 @@ function convertLatex(s) {
         }
       }
 
-      // 大小定界符与方向命令
       m = s.slice(i).match(/^\\(?:big|Big)(?:g|G)?(?:l|r)?(?![a-zA-Z])|^\\(?:middle|left|right)(?![a-zA-Z])/);
       if (m) {
         const matched = m[0];
@@ -206,7 +196,6 @@ function convertLatex(s) {
         continue;
       }
 
-      // 字母间距与样式命令
       m = s.slice(i).match(/^\\(display[sz]tyle|limits|nolimits|quad|qquad)(?![a-zA-Z])/);
       if (m) {
         const cmd = m[1];
@@ -216,7 +205,6 @@ function convertLatex(s) {
         continue;
       }
 
-      // \begin{...}, \end{...}
       m = s.slice(i).match(/^\\(begin|end)(?![a-zA-Z])/);
       if (m) {
         i += m[0].length;
@@ -228,7 +216,6 @@ function convertLatex(s) {
         continue;
       }
 
-      // 已知符号
       m = s.slice(i).match(/^\\([a-zA-Z]+)/);
       if (m) {
         const cmd = '\\' + m[1];
@@ -241,7 +228,6 @@ function convertLatex(s) {
       continue;
     }
 
-    // 上下标 ^ 和 _
     if (s[i] === '^' || s[i] === '_') {
       const op = s[i++];
       while (s[i] === ' ') i++;
@@ -264,10 +250,10 @@ function convertLatex(s) {
       if (op === '^') {
         if (arg === '2') out += '²';
         else if (arg === '3') out += '³';
-        else if (/^[a-zA-Z0-9α-ωΑ-Ω]+$/.test(arg)) out += '^' + arg;
+        else if (/^[a-zA-Z0-9α-ωΑ-Ω∞+\-]+$/.test(arg)) out += '^' + arg;
         else out += '^(' + arg + ')';
       } else {
-        out += '_' + (/^[a-zA-Z0-9α-ωΑ-Ω]+$/.test(arg) ? arg : '(' + arg + ')');
+        out += '_' + (/^[a-zA-Z0-9α-ωΑ-Ω∞+\-]+$/.test(arg) ? arg : '(' + arg + ')');
       }
       continue;
     }
@@ -275,6 +261,42 @@ function convertLatex(s) {
     out += s[i++];
   }
   return out;
+}
+
+function applyBidiFix(text) {
+  if (!text) return '';
+  return text.split('\n').map((line) => {
+    if (!line.trim()) return line;
+    const hasPersian = /[\u0600-\u06FF]/.test(line);
+    if (!hasPersian) {
+      return '\u2066' + line + '\u2069';
+    }
+    const tokens = line.split(/(\s+)/);
+    let out = '';
+    let buf = '';
+    const isMathToken = (t) =>
+      /[A-Za-z0-9∑∏∫∂∇√π∞≈≠≤≥×÷±·^_=+\-/()[\].,]/.test(t) &&
+      !/[\u0600-\u06FF]/.test(t);
+    const flush = () => {
+      if (buf) {
+        out += '\u2066' + buf + '\u2069';
+        buf = '';
+      }
+    };
+    for (const t of tokens) {
+      if (/^\s+$/.test(t)) {
+        if (buf) buf += t;
+        else out += t;
+      } else if (isMathToken(t)) {
+        buf += t;
+      } else {
+        flush();
+        out += t;
+      }
+    }
+    flush();
+    return out;
+  }).join('\n');
 }
 
 function cleanText(s) {
@@ -295,6 +317,7 @@ function cleanText(s) {
   s = convertLatex(s);
 
   s = s.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n');
+  s = applyBidiFix(s);
   return s.trim();
 }
 
